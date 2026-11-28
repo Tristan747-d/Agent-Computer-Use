@@ -20,6 +20,11 @@ public final class VirtualPointer {
     private var targetFrame = CGRect.zero
     private var targetWindow = 0
     private var activationObserver: NSObjectProtocol?
+    /// True once a real pointer position has been established for `pid`. While
+    /// anchored, the marker stays on screen at that spot for as long as the user
+    /// keeps looking at the target app — it does not disappear when the action
+    /// that produced it finishes. Only looking at a different app hides it.
+    private var anchored = false
 
 
     public init() {
@@ -55,9 +60,7 @@ public final class VirtualPointer {
     /// Remember the target without inventing a pointer position on a state read.
     public func track(pid: pid_t, frame: CGRect?, windowNumber: CGWindowID?) {
         performOnMain {
-            self.pid = pid
-            self.targetFrame = frame ?? .zero
-            self.targetWindow = Int(windowNumber ?? 0)
+            self.adopt(pid: pid, frame: frame, windowNumber: windowNumber)
             self.render()
         }
     }
@@ -67,10 +70,9 @@ public final class VirtualPointer {
     public func update(pid: pid_t, point: CGPoint, frame: CGRect?, windowNumber: CGWindowID?,
                        effect: VirtualPointerEffect) {
         performOnMain {
-            self.pid = pid
+            self.adopt(pid: pid, frame: frame, windowNumber: windowNumber)
             self.point = point
-            self.targetFrame = frame ?? self.targetFrame
-            self.targetWindow = Int(windowNumber ?? 0)
+            self.anchored = true
             self.pointerView.effect = effect
             self.render()
         }
@@ -80,7 +82,9 @@ public final class VirtualPointer {
     /// whose underlying delivery is a single AXPress or AXValue write.
     public func move(pid: pid_t, to destination: CGPoint, frame: CGRect?, windowNumber: CGWindowID?,
                      effect: VirtualPointerEffect = .hover) async {
-        let start = await MainActor.run { self.pid == pid ? self.point : destination }
+        let start: CGPoint = await MainActor.run {
+            (self.pid == pid && self.anchored) ? self.point : destination
+        }
         let steps = 12
         for step in 1...steps {
             let t = CGFloat(step) / CGFloat(steps)
@@ -88,10 +92,9 @@ public final class VirtualPointer {
             let p = CGPoint(x: start.x + (destination.x - start.x) * eased,
                             y: start.y + (destination.y - start.y) * eased)
             await MainActor.run {
-                self.pid = pid
+                self.adopt(pid: pid, frame: frame, windowNumber: windowNumber)
                 self.point = p
-                self.targetFrame = frame ?? self.targetFrame
-                self.targetWindow = Int(windowNumber ?? 0)
+                self.anchored = true
                 self.pointerView.effect = effect
                 self.render()
             }
@@ -122,17 +125,43 @@ public final class VirtualPointer {
         else { DispatchQueue.main.async(execute: body) }
     }
 
+    /// Point the marker at an app/window without dropping anchor info that a
+    /// later call omitted. A `nil` frame or a `0` window id means "I don't have
+    /// one this time", not "forget the one you had" — forgetting it was what made
+    /// the pointer vanish the moment an action finished.
+    private func adopt(pid: pid_t, frame: CGRect?, windowNumber: CGWindowID?) {
+        if self.pid != pid {
+            self.pid = pid
+            self.anchored = false
+            self.point = .zero
+        }
+        if let frame, frame.width > 0, frame.height > 0 { self.targetFrame = frame }
+        if let windowNumber, windowNumber != 0 { self.targetWindow = Int(windowNumber) }
+    }
+
+    /// Keep the arrow inside the tracked window so a click near an edge still
+    /// leaves a visible marker instead of one parked off-screen.
+    private func clamped(_ p: CGPoint) -> CGPoint {
+        let inset: CGFloat = 6
+        let f = targetFrame
+        guard f.width > 0, f.height > 0 else { return p }
+        return CGPoint(x: min(max(p.x, f.minX + inset), f.maxX - inset),
+                       y: min(max(p.y, f.minY + inset), f.maxY - inset))
+    }
+
     /// The visibility rule, as a pure function so it can be asserted directly
     /// without ordering a window or activating anything.
     ///
     /// The pointer is shown only when the target app is the one the user is
-    /// already looking at. It never causes that: `frontmostPID` is read, never
-    /// written, and the panel is a non-activating NSPanel that cannot become key.
+    /// already looking at, and only after a real position has been anchored for
+    /// it. It never causes activation: `frontmostPID` is read, never written, and
+    /// the panel is a non-activating NSPanel that cannot become key.
     public static func shouldShow(targetPID: pid_t, frontmostPID: pid_t?,
-                                  targetWindow: Int, targetFrame: CGRect,
-                                  point: CGPoint) -> Bool {
-        guard frontmostPID == targetPID, targetWindow > 0, targetFrame.width > 0 else { return false }
-        return targetFrame.insetBy(dx: -24, dy: -24).contains(point)
+                                  anchored: Bool, targetWindow: Int,
+                                  targetFrame: CGRect) -> Bool {
+        guard frontmostPID == targetPID, anchored, targetWindow > 0,
+              targetFrame.width > 0, targetFrame.height > 0 else { return false }
+        return true
     }
 
     private func render() {
@@ -141,18 +170,19 @@ public final class VirtualPointer {
             return
         }
         guard let pid,
-              let primaryHeight = NSScreen.screens.first?.frame.maxY,
               Self.shouldShow(targetPID: pid,
                               frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                              anchored: anchored,
                               targetWindow: targetWindow,
-                              targetFrame: targetFrame,
-                              point: point) else {
+                              targetFrame: targetFrame),
+              let primaryHeight = NSScreen.screens.first?.frame.maxY else {
             panel.orderOut(nil)
             return
         }
         // CoreGraphics uses a top-left primary-screen origin; AppKit bottom-left.
-        let y = primaryHeight - point.y
-        panel.setFrame(CGRect(x: point.x - 5, y: y - 35, width: 40, height: 40), display: true)
+        let p = clamped(point)
+        let y = primaryHeight - p.y
+        panel.setFrame(CGRect(x: p.x - 5, y: y - 35, width: 40, height: 40), display: true)
         pointerView.needsDisplay = true
         panel.order(.above, relativeTo: targetWindow)
     }

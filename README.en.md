@@ -192,7 +192,8 @@ stop_recording()        → stop and report the file
 
 Pointing where the work happens, a small blue virtual pointer marks the action.
 It is shown **only while you already have the target app frontmost**; it hides
-itself when the app goes to the background. It is a non-activating transparent
+itself when the app goes to the background. When an action finishes the pointer
+does not disappear — it stays at the last spot until you look at another app. It is a non-activating transparent
 panel: it takes no focus, swallows no clicks, and never raises a window by
 existing.
 
