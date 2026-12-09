@@ -20,6 +20,12 @@ public final class VirtualPointer {
     private var targetFrame = CGRect.zero
     private var targetWindow = 0
     private var activationObserver: NSObjectProtocol?
+    /// Re-asserts the panel while it is anchored. Ordering a window is not
+    /// durable: the window server, a Space switch, a missed activation
+    /// notification or an occluded/relaunched target window can drop it. This
+    /// cheap heartbeat is what actually keeps the pointer on screen after an
+    /// action finishes, and it hides it again as soon as focus moves away.
+    private var ticker: Timer?
     /// True once a real pointer position has been established for `pid`. While
     /// anchored, the marker stays on screen at that spot for as long as the user
     /// keeps looking at the target app — it does not disappear when the action
@@ -48,10 +54,22 @@ public final class VirtualPointer {
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil, queue: .main
-        ) { [weak self] _ in self?.render() }
+        ) { [weak self] _ in
+            // The activation notification can arrive before `frontmostApplication`
+            // reflects the new app; re-render on the next run-loop turn so the
+            // panel follows the app the user actually switched to.
+            DispatchQueue.main.async { self?.render() }
+        }
+        let heartbeat = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
+            guard let self, self.anchored, self.pid != nil else { return }
+            self.render()
+        }
+        RunLoop.main.add(heartbeat, forMode: .common)
+        ticker = heartbeat
     }
 
     deinit {
+        ticker?.invalidate()
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
         }
@@ -155,11 +173,11 @@ public final class VirtualPointer {
     /// The pointer is shown only when the target app is the one the user is
     /// already looking at, and only after a real position has been anchored for
     /// it. It never causes activation: `frontmostPID` is read, never written, and
-    /// the panel is a non-activating NSPanel that cannot become key.
+    /// the panel is a non-activating NSPanel that cannot become key. A window id
+    /// is not required — a valid frame is enough to place the marker.
     public static func shouldShow(targetPID: pid_t, frontmostPID: pid_t?,
-                                  anchored: Bool, targetWindow: Int,
-                                  targetFrame: CGRect) -> Bool {
-        guard frontmostPID == targetPID, anchored, targetWindow > 0,
+                                  anchored: Bool, targetFrame: CGRect) -> Bool {
+        guard frontmostPID == targetPID, anchored,
               targetFrame.width > 0, targetFrame.height > 0 else { return false }
         return true
     }
@@ -173,18 +191,23 @@ public final class VirtualPointer {
               Self.shouldShow(targetPID: pid,
                               frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                               anchored: anchored,
-                              targetWindow: targetWindow,
                               targetFrame: targetFrame),
               let primaryHeight = NSScreen.screens.first?.frame.maxY else {
-            panel.orderOut(nil)
+            if panel.isVisible { panel.orderOut(nil) }
             return
         }
         // CoreGraphics uses a top-left primary-screen origin; AppKit bottom-left.
         let p = clamped(point)
         let y = primaryHeight - p.y
-        panel.setFrame(CGRect(x: p.x - 5, y: y - 35, width: 40, height: 40), display: true)
+        panel.setFrame(CGRect(x: p.x - 5, y: y - 35, width: 40, height: 40), display: false)
         pointerView.needsDisplay = true
-        panel.order(.above, relativeTo: targetWindow)
+        // Front of the floating level even while our app is inactive, without
+        // becoming key or activating anything. Then, when the target window is
+        // known, prefer sitting directly above that window.
+        panel.orderFrontRegardless()
+        if targetWindow > 0 {
+            panel.order(.above, relativeTo: targetWindow)
+        }
     }
 }
 

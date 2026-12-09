@@ -200,22 +200,19 @@ do {
     let cases: [(String, Bool, Bool)] = [
         ("frontmost + anchored", true,
          VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: targetPID,
-                                   anchored: true, targetWindow: 42, targetFrame: frame)),
+                                   anchored: true, targetFrame: frame)),
         ("background app", false,
          VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: other,
-                                   anchored: true, targetWindow: 42, targetFrame: frame)),
+                                   anchored: true, targetFrame: frame)),
         ("no frontmost app", false,
          VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: nil,
-                                   anchored: true, targetWindow: 42, targetFrame: frame)),
+                                   anchored: true, targetFrame: frame)),
         ("nothing anchored yet", false,
          VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: targetPID,
-                                   anchored: false, targetWindow: 42, targetFrame: frame)),
-        ("no window yet", false,
-         VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: targetPID,
-                                   anchored: true, targetWindow: 0, targetFrame: frame)),
+                                   anchored: false, targetFrame: frame)),
         ("no frame yet", false,
          VirtualPointer.shouldShow(targetPID: targetPID, frontmostPID: targetPID,
-                                   anchored: true, targetWindow: 42, targetFrame: .zero)),
+                                   anchored: true, targetFrame: .zero)),
     ]
     for (label, expected, actual) in cases {
         if actual == expected {
