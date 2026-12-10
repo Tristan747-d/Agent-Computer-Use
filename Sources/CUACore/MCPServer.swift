@@ -257,6 +257,12 @@ public final class MCPServer {
                 "Moved pointer to (\(Int(x)), \(Int(y))). Note: moving the cursor is inherently visible "
                 + "to the user; no click was performed."]]
 
+        case "hide_pointer":
+            // Presentation only: clearing the overlay never touches the target app.
+            pointer.dismiss()
+            return [["type": "text", "text":
+                "Virtual pointer dismissed. Call this when the work that needed the overlay is done."]]
+
         case "set_value":
             let el = try element(args)
             guard let value = args["value"] as? String else {
@@ -1051,6 +1057,12 @@ public final class MCPServer {
                 "required": ["x", "y"],
                 "additionalProperties": false,
             ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "hide_pointer",
+            "description": "Dismiss the virtual pointer overlay when the work that needed it is done, or when the user asks for the on-screen pointer to go away. The overlay is presentation only: hiding it never changes the target app, the real cursor, or any UI state. Call this once at the end of a GUI task so the pointer does not linger on screen.",
+            "inputSchema": ["type": "object", "properties": [:], "additionalProperties": false],
             "annotations": ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false],
         ],
         [

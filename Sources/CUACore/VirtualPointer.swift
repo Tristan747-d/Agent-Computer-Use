@@ -132,10 +132,16 @@ public final class VirtualPointer {
         }
     }
 
-    /// Remove the pointer without forgetting the target, so the next tracked
-    /// action can put it back if the user returns to that app.
-    public func hide() {
-        performOnMain { self.panel.orderOut(nil) }
+    /// Dismiss the pointer for good. The heartbeat must not resurrect it, so
+    /// this forgets the anchor as well as ordering the panel out; the next real
+    /// action on an app establishes a fresh one.
+    public func dismiss() {
+        performOnMain {
+            self.anchored = false
+            self.pid = nil
+            self.point = .zero
+            self.panel.orderOut(nil)
+        }
     }
 
     private func performOnMain(_ body: @escaping () -> Void) {

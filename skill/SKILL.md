@@ -32,6 +32,7 @@ whenToUse: 需要点击/输入/读取某个 Mac app 的界面时；或用户让�
 | `mcp__computer__stop_recording` | | 停止录像，返回路径 / 时长 / 大小 |
 | `mcp__computer__open_recording` | | 系统录像编辑器预览（**会弹窗**，仅用户要求时用） |
 | `mcp__computer__probe_app` | ✅ | 先探测这个 app 是什么框架、多少节点、属于哪一层（**拉全树之前先调这个**） |
+| `mcp__computer__hide_pointer` | | **收尾时清掉蓝色虚拟指针**，让它不要留在屏幕上 |
 
 `app` 参数可用**显示名、完整路径或 bundle id**。app 没运行时会自动后台拉起。
 
@@ -61,10 +62,23 @@ Vision 文字识别结果：AX 树读不到的字（canvas / Electron 自绘 / �
 
 动作落在哪，屏幕上就有一个蓝色虚拟指针指到哪，但**仅当目标 app 已经是前台时才出现**；
 app 在后台就自动隐藏。它是一层非激活的透明面板，不吃焦点、不吃点击，也不会因为它把窗口提到前面。
-动作结束后指针不会消失，会停在最后的落点，直到你把目标 app 切走。
+动作结束后指针会停在最后的落点，不会自己消失——**收尾要你主动清掉**（见下）。
 
 `click` / `scroll` / `drag` / AX 元素点击会先把指针移到目标位置再闪一个圆环；`move_mouse`
 会让虚拟指针沿真实光标的同一条路径跟随。它**只是显示层，不改变任何投递语义**，不需要为它传参数。
+
+### 用完必须清掉指针（v5.0.3 起）
+
+GUI 任务**做完的那一刻**调用一次 `mcp__computer__hide_pointer({})`，把蓝色指针从屏幕上撤掉。
+它不是可选项：指针操作后会一直停在那里，不调用就一直挂着，用户会以为界面卡住了。
+用户说"把光标去掉 / 别挡着 / 清掉"时，也是同一个工具，立刻调。
+
+规则：
+
+- **只在收尾调用一次**，不要每一步动作都调；否则指针刚出现就被你抹掉，用户看不到动作落在哪。
+- 中途继续操作同一个 app 时不要清；下次动作会重新把指针放出来。
+- `hide_pointer` 只撤显示层，**不碰真实光标、不碰目标 app、不撤销任何操作**，可以放心调用。
+- 参数为空，不需要传 `app`。
 
 ## 铁律
 
@@ -86,6 +100,10 @@ AX 树里有 `actions=[…]` 的节点优先用 `click`（走 AXPress，更可�
 **5. `perform_secondary_action` 的 action 名只能从 AX 树里抄。**
 不要猜。树里 `actions=[AXShowMenu,AXZoomWindow]` 写什么就用什么。
 
+**6. GUI 任务收尾必须 `hide_pointer`。**
+最后一步动作验证完之后调一次 `mcp__computer__hide_pointer({})`，别让虚拟指针留在屏幕上。
+这是唯一需要主动清理的副作用；不调用就等于没做完。
+
 ## 典型流程
 
 ```js
@@ -97,6 +115,9 @@ mcp__computer__set_value({ app: "TextEdit", element_index: 2, value: "hello" })
 
 // 3. 必须重新取状态确认
 mcp__computer__get_app_state({ app: "TextEdit" })
+
+// 4. 收尾：清掉虚拟指针，不要留在屏幕上
+mcp__computer__hide_pointer({})
 ```
 
 ## 先 probe，再决定怎么开
